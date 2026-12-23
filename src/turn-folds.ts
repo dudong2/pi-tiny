@@ -1,5 +1,5 @@
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
-import { summarizeResult, toolLabel, toolTarget } from "./summary.ts";
+import { summarizeResult, toolLabel, toolOutcome, toolTarget } from "./summary.ts";
 
 type AssistantContent = Extract<Extract<SessionEntry, { type: "message" }>["message"], { role: "assistant" }>["content"];
 type ToolCall = Extract<AssistantContent[number], { type: "toolCall" }>;
@@ -10,20 +10,6 @@ export interface TurnFold {
   callIds: string[];
   label: string;
   warning?: string;
-}
-
-function outcome(result: ToolResult): "failed" | "cancelled" | "ok" {
-  if (result.isError) return "failed";
-  const details = result.details;
-  if (!details || typeof details !== "object") return "ok";
-  // Some custom tools (including todo) report a domain error in details.
-  if ("error" in details && typeof details.error === "string" && details.error.trim()) return "failed";
-  const calls = result.toolName === "codemode" && "calls" in details ? details.calls : undefined;
-  if (Array.isArray(calls)) {
-    if (calls.some((call) => call?.status === "error")) return "failed";
-    if (calls.some((call) => call?.status === "cancelled")) return "cancelled";
-  }
-  return "ok";
 }
 
 /** Project completed user turns without changing the underlying session entries. */
@@ -45,7 +31,7 @@ export function collectTurnFolds(entries: readonly SessionEntry[], cwd: string, 
     let failed = 0, cancelled = 0;
     const byKind = new Map<string, number>();
     for (const { call, result } of members) {
-      const status = outcome(result);
+      const status = toolOutcome(call.name, result.details, result.isError);
       if (status === "failed") failed++;
       if (status === "cancelled") cancelled++;
       const kind = toolLabel(call.name).toLowerCase();

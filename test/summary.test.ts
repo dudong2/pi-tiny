@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { resultText, summarizeResult, toolTarget } from "../src/summary.ts";
+import { resultText, summarizeResult, toolOutcome, toolTarget } from "../src/summary.ts";
 
 function summary(name: string, text: string, details?: unknown, args = {}, isError = false, isPartial = false) {
   return summarizeResult(name, args, { content: [{ type: "text", text }], details }, { isError, isPartial });
@@ -72,6 +72,14 @@ test("errors stay one row and preserve useful messages", () => {
   ]);
   assert.deepEqual(rowText(summary("codemode", "progress\nScript error:\nInvalid input\nstack trace", {}, {}, true)), ["Invalid input"]);
   assert.deepEqual(rowText(summary("read", "File not found\nstack trace", {}, {}, true)), ["File not found"]);
+});
+
+test("card status includes native errors, custom domain errors, and nested script failures", () => {
+  assert.equal(toolOutcome("bash", undefined, true), "failed");
+  assert.equal(toolOutcome("todo", { error: "Task not found" }, false), "failed");
+  assert.equal(toolOutcome("codemode", { calls: [null, { status: "ok" }, { status: "error" }] }, false), "failed");
+  assert.equal(toolOutcome("codemode", { calls: [{ status: "cancelled" }] }, false), "cancelled");
+  assert.equal(toolOutcome("codemode", { calls: [{ status: "ok" }] }, false), "ok");
 });
 
 test("escape sequences and control characters do not reach previews", () => {

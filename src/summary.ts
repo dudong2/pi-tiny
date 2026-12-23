@@ -47,6 +47,19 @@ function string(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+export type ToolOutcome = "ok" | "failed" | "cancelled";
+
+/** Use the same outcome for the fold count and the original tool card. */
+export function toolOutcome(name: string, details: unknown, isError: boolean): ToolOutcome {
+  const data = fields(details);
+  // Some custom tools (including todo) report a domain error in details.
+  if (isError || string(data.error).trim()) return "failed";
+  const calls = name === "codemode" && Array.isArray(data.calls) ? data.calls : [];
+  if (calls.some((call) => fields(call).status === "error")) return "failed";
+  if (calls.some((call) => fields(call).status === "cancelled")) return "cancelled";
+  return "ok";
+}
+
 function integer(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }

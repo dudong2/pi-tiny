@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Box, Container, MouseRegion, Text, TruncatedText, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
-import { isKnownTool, resultText, summarizeResult, toolLabel, toolTarget } from "./summary.ts";
+import { Box, Container, MouseRegion, Spacer, Text, TruncatedText, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { isKnownTool, resultText, summarizeResult, toolLabel, toolOutcome, toolTarget, type ToolOutcome } from "./summary.ts";
 import { collectTurnFolds, type TurnFold } from "./turn-folds.ts";
 
 // Only the wrapped component, not our frame, is an upstream renderer's lastComponent.
@@ -52,6 +52,7 @@ interface RenderPass {
   hideDetails: boolean;
   nested: boolean;
   card?: Box;
+  nativeCard?: Box;
 }
 
 function detailCard(component: Component, pass?: RenderPass): Component {
@@ -122,22 +123,27 @@ export default function (pi: ExtensionAPI) {
     redrawByCall.clear();
   });
 
-  function box(theme: Theme, context: RenderContext): Box {
-    const bg = context.isPartial ? "toolPendingBg" : context.isError ? "toolErrorBg" : "toolSuccessBg";
-    return new Box(context.outputPad, 1, (line) => theme.bg(bg, line));
+  type CardState = ToolOutcome | "pending";
+  function cardBackground(theme: Theme, state: CardState): (line: string) => string {
+    const bg = state === "failed" ? "toolErrorBg" : state === "ok" ? "toolSuccessBg" : "toolPendingBg";
+    return (line) => theme.bg(bg, line);
+  }
+
+  function box(theme: Theme, context: RenderContext, state: CardState = context.isPartial ? "pending" : context.isError ? "failed" : "ok"): Box {
+    return new Box(context.outputPad, 1, cardBackground(theme, state));
   }
 
   function foldButton(group: Fold, theme: Theme, context: RenderContext): MouseRegion {
-    const warning = group.warning ? theme.fg("error", ` · ${group.warning}`) : "";
+    const label = group.warning ? `${group.warning} · ${group.label}` : group.label;
     const title = new TruncatedText(
       theme.fg("dim", group.open ? "▾ " : "▸ ") + theme.fg("toolTitle", theme.bold("Tools")) +
-      warning + theme.fg("muted", ` · ${group.label}`),
+      theme.fg("muted", ` · ${label}`),
       group.open ? context.outputPad : 0,
     );
     let disclosure: Component = title;
     // The opened group is a plain disclosure row, not another card stacked onto the first tool.
     if (!group.open) {
-      const card = box(theme, { ...context, isError: Boolean(group.warning) });
+      const card = box(theme, context, "pending");
       card.addChild(title);
       disclosure = card;
     }
@@ -187,7 +193,10 @@ export default function (pi: ExtensionAPI) {
           hideDetails: group?.open === false, nested: group?.open === true,
         };
         passes.set(context.state, pass);
-        if (group?.callIds[0] === context.toolCallId) slot.addChild(foldButton(group, theme, context));
+        if (group?.callIds[0] === context.toolCallId) {
+          slot.addChild(foldButton(group, theme, context));
+          if (group.open) slot.addChild(new Spacer(1));
+        }
         if (pass.hideDetails) return slot;
 
         if (!context.expanded && !nativePreview) {
@@ -209,8 +218,10 @@ export default function (pi: ExtensionAPI) {
         }
         slot.original = call;
         // Self-framing renderers already draw their own card. Don't wrap it twice.
-        if (nativeFrame) slot.addChild(detailCard(call, pass));
-        else {
+        if (nativeFrame) {
+          if (call instanceof Box) pass.nativeCard = call;
+          slot.addChild(detailCard(call, pass));
+        } else {
           pass.card = box(theme, context);
           pass.card.addChild(call);
           slot.addChild(detailCard(pass.card, pass));
@@ -223,15 +234,6 @@ export default function (pi: ExtensionAPI) {
         // separately, with different phases, and must keep standalone output.
         const pass = prior?.expanded === options.expanded && prior.isPartial === options.isPartial ? prior : undefined;
         const slot = new Slot();
-        function addToFrame(component: Component) {
-          if (pass?.card) pass.card.addChild(component);
-          else if (pass) {
-            const card = box(theme, context);
-            card.addChild(component);
-            slot.addChild(detailCard(card, pass));
-          } else slot.addChild(component);
-        }
-
         const nativeResult = Boolean(original?.renderResult && (options.expanded || nativePreview));
         if ((pass?.hideDetails || !nativeResult) && !options.isPartial && pendingNativeResults.delete(context.state)) {
           // A renderer opened mid-stream may have a timer; let it observe completion.
@@ -243,10 +245,23 @@ export default function (pi: ExtensionAPI) {
         }
         if (pass?.hideDetails) return slot;
 
+        const state = options.isPartial ? "pending" : toolOutcome(name, result.details, context.isError);
+        pass?.card?.setBgFn(cardBackground(theme, state));
+        function addToFrame(component: Component) {
+          if (pass?.card) pass.card.addChild(component);
+          else if (pass) {
+            const card = box(theme, context, state);
+            card.addChild(component);
+            slot.addChild(detailCard(card, pass));
+          } else slot.addChild(component);
+        }
+
         if (!options.expanded && !nativeResult) {
           const summary = summarizeResult(name, context.args, result, { ...options, isError: context.isError });
           const content = new Container();
-          if (!options.isPartial && !nativePreview) content.addChild(header(name, context.args, theme, context, summary.stat));
+          if (!options.isPartial && !nativePreview) {
+            content.addChild(header(name, context.args, theme, { ...context, isError: state === "failed" }, summary.stat));
+          }
           summary.lines.forEach((line, index) => {
             const branch = index === summary.lines.length - 1 ? "  └ " : "  │ ";
             content.addChild(new TruncatedText(theme.fg("dim", branch) + theme.fg(line.tone ?? "toolOutput", line.text)));
@@ -263,11 +278,18 @@ export default function (pi: ExtensionAPI) {
         } else {
           const text = resultText(result.content);
           if (!text) return slot;
-          output = new Text(theme.fg(context.isError ? "error" : "toolOutput", text), 0, 0);
+          output = new Text(theme.fg(state === "failed" ? "error" : "toolOutput", text), 0, 0);
         }
         slot.original = output;
-        if (nativeFrame) slot.addChild(detailCard(output, pass));
-        else addToFrame(output);
+        if (nativeFrame) {
+          // A native result renderer can repaint its own call Box, so apply the failure tone last.
+          if (pass && (state === "failed" || state === "cancelled")) {
+            const paint = cardBackground(theme, state);
+            pass.nativeCard?.setBgFn(paint);
+            if (output instanceof Box) output.setBgFn(paint);
+          }
+          slot.addChild(detailCard(output, pass));
+        } else addToFrame(output);
         return slot;
       },
     };
