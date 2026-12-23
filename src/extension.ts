@@ -135,19 +135,12 @@ export default function (pi: ExtensionAPI) {
 
   function foldButton(group: Fold, theme: Theme, context: RenderContext): MouseRegion {
     const label = group.warning ? `${group.warning} · ${group.label}` : group.label;
-    const title = new TruncatedText(
+    const card = box(theme, context, "pending");
+    card.addChild(new TruncatedText(
       theme.fg("dim", group.open ? "▾ " : "▸ ") + theme.fg("toolTitle", theme.bold("Tools")) +
       theme.fg("muted", ` · ${label}`),
-      group.open ? context.outputPad : 0,
-    );
-    let disclosure: Component = title;
-    // The opened group is a plain disclosure row, not another card stacked onto the first tool.
-    if (!group.open) {
-      const card = box(theme, context, "pending");
-      card.addChild(title);
-      disclosure = card;
-    }
-    return new MouseRegion(disclosure, (event) => {
+    ));
+    return new MouseRegion(card, (event) => {
       if (event.type !== "click" || event.button !== "left") return undefined;
       group.open = !group.open;
       for (const id of group.callIds) redrawByCall.get(id)?.();
