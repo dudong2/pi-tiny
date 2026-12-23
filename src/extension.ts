@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Container, Text, TruncatedText, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { Box, Container, Text, TruncatedText, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { isKnownTool, resultText, summarizeResult, toolLabel, toolTarget } from "./summary.ts";
 
 // Never hand a compact component to an upstream renderer as its lastComponent.
@@ -48,14 +48,28 @@ export default function (pi: ExtensionAPI) {
     // Leave domain-specific renderers (questions, interactive forms, etc.) alone.
     if (!isKnownTool(name) && (original?.renderCall || original?.renderResult)) return original;
 
+    const shell = original?.renderShell ?? "default";
+    const fallbackPadding = (context: RenderContext) => shell === "self" ? context.outputPad : 0;
+    function frameCompact(slot: CompactSlot, theme: Theme, context: RenderContext): CompactSlot {
+      // Pi frames the default shell. Self-framing renderers (notably edit) draw
+      // their own expanded card, so only supply that frame for our compact view.
+      if (shell !== "self") return slot;
+      const background = context.isPartial ? "toolPendingBg" : context.isError ? "toolErrorBg" : "toolSuccessBg";
+      const frame = new Box(context.outputPad, 1, (line) => theme.bg(background, line));
+      const outer = new CompactSlot();
+      frame.addChild(slot);
+      outer.addChild(frame);
+      return outer;
+    }
+
     return {
-      renderShell: "self",
+      renderShell: shell,
       renderCall(args, theme, context) {
         if (!context.expanded) {
           const slot = new CompactSlot();
           // A finished result draws the header with its stats on the same line.
           if (context.isPartial) slot.addChild(header(name, args, theme, context));
-          return slot;
+          return frameCompact(slot, theme, context);
         }
 
         if (original?.renderCall) {
@@ -65,7 +79,7 @@ export default function (pi: ExtensionAPI) {
           });
         }
         const argsText = args == null ? "" : JSON.stringify(args, null, 2);
-        return new Text(`${theme.fg("toolTitle", toolLabel(name))}${argsText ? `\n${argsText}` : ""}`, context.outputPad, 0);
+        return new Text(`${theme.fg("toolTitle", toolLabel(name))}${argsText ? `\n${argsText}` : ""}`, fallbackPadding(context), 0);
       },
       renderResult(result, options, theme, context) {
         const originalContext = {
@@ -89,7 +103,7 @@ export default function (pi: ExtensionAPI) {
             const branch = index === summary.lines.length - 1 ? "  └ " : "  │ ";
             slot.addChild(new TruncatedText(theme.fg("dim", branch) + theme.fg(line.tone ?? "toolOutput", line.text)));
           });
-          return slot;
+          return frameCompact(slot, theme, context);
         }
 
         if (original?.renderResult) {
@@ -98,7 +112,7 @@ export default function (pi: ExtensionAPI) {
           return original.renderResult(result, options, theme, originalContext);
         }
         const text = resultText(result.content);
-        return text ? new Text(theme.fg(context.isError ? "error" : "toolOutput", text), context.outputPad, 0) : new CompactSlot();
+        return text ? new Text(theme.fg(context.isError ? "error" : "toolOutput", text), fallbackPadding(context), 0) : new CompactSlot();
       },
     };
   });
