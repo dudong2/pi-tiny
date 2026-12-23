@@ -8,6 +8,25 @@ class Slot extends Container {
   original?: Component;
 }
 
+// An unpainted gutter keeps the card background inset and lets Pi route mouse coordinates through the padding.
+class NestedCard extends Box {
+  private inset = 0;
+
+  constructor(child: Component) {
+    super(0, 0);
+    this.addChild(child);
+  }
+
+  override render(width: number): readonly string[] {
+    const inset = Math.max(0, Math.min(3, Math.floor((width - 4) / 2)));
+    if (inset !== this.inset) {
+      this.inset = inset;
+      this.setPaddingX(inset);
+    }
+    return super.render(width);
+  }
+}
+
 class CompactHeader {
   readonly title: string;
   readonly stat: string;
@@ -31,7 +50,12 @@ interface RenderPass {
   isPartial: boolean;
   expanded: boolean;
   hideDetails: boolean;
+  nested: boolean;
   card?: Box;
+}
+
+function detailCard(component: Component, pass?: RenderPass): Component {
+  return pass?.nested ? new NestedCard(component) : component;
 }
 
 type Fold = TurnFold & { open: boolean };
@@ -104,13 +128,20 @@ export default function (pi: ExtensionAPI) {
   }
 
   function foldButton(group: Fold, theme: Theme, context: RenderContext): MouseRegion {
-    const card = box(theme, { ...context, isError: Boolean(group.warning) });
     const warning = group.warning ? theme.fg("error", ` · ${group.warning}`) : "";
-    card.addChild(new TruncatedText(
+    const title = new TruncatedText(
       theme.fg("dim", group.open ? "▾ " : "▸ ") + theme.fg("toolTitle", theme.bold("Tools")) +
       warning + theme.fg("muted", ` · ${group.label}`),
-    ));
-    return new MouseRegion(card, (event) => {
+      group.open ? context.outputPad : 0,
+    );
+    let disclosure: Component = title;
+    // The opened group is a plain disclosure row, not another card stacked onto the first tool.
+    if (!group.open) {
+      const card = box(theme, { ...context, isError: Boolean(group.warning) });
+      card.addChild(title);
+      disclosure = card;
+    }
+    return new MouseRegion(disclosure, (event) => {
       if (event.type !== "click" || event.button !== "left") return undefined;
       group.open = !group.open;
       for (const id of group.callIds) redrawByCall.get(id)?.();
@@ -151,7 +182,10 @@ export default function (pi: ExtensionAPI) {
         const candidate = !context.isPartial ? groupsByCall.get(context.toolCallId) : undefined;
         const group = candidate && canFold() && !ui?.getToolsExpanded() ? candidate : undefined;
         const slot = new Slot();
-        const pass: RenderPass = { isPartial: context.isPartial, expanded: context.expanded, hideDetails: group?.open === false };
+        const pass: RenderPass = {
+          isPartial: context.isPartial, expanded: context.expanded,
+          hideDetails: group?.open === false, nested: group?.open === true,
+        };
         passes.set(context.state, pass);
         if (group?.callIds[0] === context.toolCallId) slot.addChild(foldButton(group, theme, context));
         if (pass.hideDetails) return slot;
@@ -161,7 +195,7 @@ export default function (pi: ExtensionAPI) {
           if (context.isPartial) {
             pass.card = box(theme, context);
             pass.card.addChild(header(name, args, theme, context));
-            slot.addChild(pass.card);
+            slot.addChild(detailCard(pass.card, pass));
           }
           return slot;
         }
@@ -175,11 +209,11 @@ export default function (pi: ExtensionAPI) {
         }
         slot.original = call;
         // Self-framing renderers already draw their own card. Don't wrap it twice.
-        if (nativeFrame) slot.addChild(call);
+        if (nativeFrame) slot.addChild(detailCard(call, pass));
         else {
           pass.card = box(theme, context);
           pass.card.addChild(call);
-          slot.addChild(pass.card);
+          slot.addChild(detailCard(pass.card, pass));
         }
         return slot;
       },
@@ -194,7 +228,7 @@ export default function (pi: ExtensionAPI) {
           else if (pass) {
             const card = box(theme, context);
             card.addChild(component);
-            slot.addChild(card);
+            slot.addChild(detailCard(card, pass));
           } else slot.addChild(component);
         }
 
@@ -232,7 +266,7 @@ export default function (pi: ExtensionAPI) {
           output = new Text(theme.fg(context.isError ? "error" : "toolOutput", text), 0, 0);
         }
         slot.original = output;
-        if (nativeFrame) slot.addChild(output);
+        if (nativeFrame) slot.addChild(detailCard(output, pass));
         else addToFrame(output);
         return slot;
       },
