@@ -80,7 +80,11 @@ export default function (pi: ExtensionAPI) {
     for (const id of touched) redrawByCall.get(id)?.();
   }
 
-  pi.on("session_start", (_event, ctx) => refreshGroups(ctx, true));
+  pi.on("session_start", (_event, ctx) => {
+    // When Pi hides thinking (Ctrl+T), omit the placeholder as well as the text.
+    if (ctx.mode === "tui") ctx.ui.setHiddenThinkingLabel("");
+    refreshGroups(ctx, true);
+  });
   pi.on("session_tree", (_event, ctx) => {
     // Pi rebuilds the transcript after changing branches; don't retain the old rows.
     redrawByCall.clear();
