@@ -18,8 +18,15 @@ test("completion combines tool calls in display order, even if parallel results 
   const entries = [user(), assistant("toolUse", text("First update"), call("r", "read"), call("g", "grep")),
     result("g", "grep"), result("r", "read"), assistant("toolUse", thinking("Internal note"), text("   "), call("b", "bash")), result("b", "bash"), final];
   const copy = structuredClone(entries);
-  assert.deepEqual(folds(entries), [{ id: "u:r", callIds: ["r", "g", "b"], label: "3 calls · 1 read, 1 search, 1 run" }]);
+  assert.deepEqual(folds(entries), [{ id: "u:r", callIds: ["r", "g", "b"], label: "3 calls · 1 read, 1 grep, 1 bash" }]);
   assert.deepEqual(entries, copy, "projection must not modify saved messages");
+});
+
+test("a group counts each exact tool name instead of grouping aliases", () => {
+  const names = ["bash", "powershell", "session_query", "mcp__local__Lookup"];
+  const entries = [user(), assistant("toolUse", ...names.map((name, i) => call(String(i), name))),
+    ...names.map((name, i) => result(String(i), name)), final];
+  assert.equal(folds(entries)[0]?.label, "4 calls · 1 bash, 1 powershell, 1 session_query, 1 mcp__local__Lookup");
 });
 
 test("visible assistant commentary splits tool batches inside the same completed turn", () => {
@@ -57,8 +64,8 @@ test("custom tools and failures fold; images and tools without results do not", 
   result("nested", "codemode", [text("output")], false, { calls: [{ status: "error" }] }),
   result("a", "read"), result("b", "ls"), final];
   assert.deepEqual(folds(entries), [
-    { id: "u:err", callIds: ["err"], warning: "1 failed", label: "Run" },
-    { id: "u:form", callIds: ["form", "nested", "a", "b"], warning: "2 failed", label: "4 calls · 1 question, 1 code, 1 read, 1 list" },
+    { id: "u:err", callIds: ["err"], warning: "1 failed", label: "bash" },
+    { id: "u:form", callIds: ["form", "nested", "a", "b"], warning: "2 failed", label: "4 calls · 1 question, 1 codemode, 1 read, 1 ls" },
   ]);
 });
 
@@ -66,15 +73,15 @@ test("even one completed tool gets a turn fold, including todo", () => {
   const one = (name: string, value: string, args = {}, details?: unknown) => folds([
     user(), assistant("toolUse", call("a", name, args)), result("a", name, [text(value)], false, details), final,
   ]);
-  assert.deepEqual(one("read", "source text"), [{ id: "u:a", callIds: ["a"], label: "Read · 1 line" }]);
-  assert.deepEqual(one("bash", ""), [{ id: "u:a", callIds: ["a"], label: "Run" }]);
+  assert.deepEqual(one("read", "source text"), [{ id: "u:a", callIds: ["a"], label: "read · 1 line" }]);
+  assert.deepEqual(one("bash", ""), [{ id: "u:a", callIds: ["a"], label: "bash" }]);
   assert.deepEqual(one("todo", "task created"), [{ id: "u:a", callIds: ["a"], label: "todo" }]);
-  assert.deepEqual(one("bash", "ok", { command: "git status" }), [{ id: "u:a", callIds: ["a"], label: "Run · git status" }]);
+  assert.deepEqual(one("bash", "ok", { command: "git status" }), [{ id: "u:a", callIds: ["a"], label: "bash · git status" }]);
   assert.deepEqual(one("codemode", "ok", {}, { calls: [{ name: "read", status: "ok" }] }), [
-    { id: "u:a", callIds: ["a"], label: "Code · 1 call (1 read)" },
+    { id: "u:a", callIds: ["a"], label: "codemode · 1 call (1 read)" },
   ]);
   assert.deepEqual(one("codemode", "ok", {}, { calls: [{ name: "read", status: "cancelled" }] }), [
-    { id: "u:a", callIds: ["a"], label: "Code · 1 call (1 read)", warning: "1 cancelled" },
+    { id: "u:a", callIds: ["a"], label: "codemode · 1 call (1 read)", warning: "1 cancelled" },
   ]);
 });
 

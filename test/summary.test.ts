@@ -55,14 +55,20 @@ test("codemode summarizes nested calls and strips its header before previewing o
   const result = summarizeResult("codemode", { code: "do not show" }, {
     content: [{ type: "text", text: "Script completed\nWall time 0.1 seconds\nOutput:\n" }, { type: "text", text: "one\ntwo\nthree\nfour" }], details,
   }, { isError: false, isPartial: false });
-  assert.equal(result.stat, "3 calls (2 read, 1 search)");
+  assert.equal(result.stat, "3 calls (2 read, 1 grep)");
   assert.deepEqual(rowText(result), ["one", "two", "… +2 lines"]);
+});
+
+test("nested names keep underscores and case without merging shell tools", () => {
+  const calls = ["bash", "powershell", "mcp__local__Lookup"].map((name) => ({ name, status: "ok" }));
+  assert.equal(summary("codemode", "", { calls }).stat, "3 calls (1 bash, 1 powershell, 1 mcp__local__Lookup)");
+  assert.equal(summary("codemode", "", { calls: [{ name: "session_query", status: "ok" }] }).stat, "1 call (1 session_query)");
 });
 
 test("a nested failure is shown even when the script catches it; live rows stay bounded", () => {
   const details = { calls: [{ name: "read", status: "error", error: "not found" }, { name: "grep", status: "running" }] };
   const result = summary("codemode", "one\ntwo\nthree\nfour", details, {}, false, true);
-  assert.deepEqual(rowText(result), ["2 calls (1 read, 1 search) · 1 failed · 1 running", "Read: not found", "… +4 lines"]);
+  assert.deepEqual(rowText(result), ["2 calls (1 read, 1 grep) · 1 failed · 1 running", "read: not found", "… +4 lines"]);
   assert.equal(result.lines[1]?.tone, "error");
 });
 

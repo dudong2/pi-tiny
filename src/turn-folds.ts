@@ -1,5 +1,5 @@
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
-import { summarizeResult, toolLabel, toolOutcome, toolTarget } from "./summary.ts";
+import { summarizeResult, toolNameText, toolOutcome, toolTarget } from "./summary.ts";
 
 type AssistantContent = Extract<Extract<SessionEntry, { type: "message" }>["message"], { role: "assistant" }>["content"];
 type ToolCall = Extract<AssistantContent[number], { type: "toolCall" }>;
@@ -34,7 +34,7 @@ export function collectTurnFolds(entries: readonly SessionEntry[], cwd: string, 
       const status = toolOutcome(call.name, result.details, result.isError);
       if (status === "failed") failed++;
       if (status === "cancelled") cancelled++;
-      const kind = toolLabel(call.name).toLowerCase();
+      const kind = toolNameText(call.name);
       byKind.set(kind, (byKind.get(kind) ?? 0) + 1);
     }
     const warning = [failed ? `${failed} failed` : "", cancelled ? `${cancelled} cancelled` : ""].filter(Boolean).join(" · ");
@@ -47,7 +47,7 @@ export function collectTurnFolds(entries: readonly SessionEntry[], cwd: string, 
       const [{ call, result }] = members;
       const preview = summarizeResult(call.name, call.arguments, result, { isError: result.isError, isPartial: false });
       const detail = toolTarget(call.name, call.arguments, cwd) || preview.stat;
-      groups.push({ ...group, label: [toolLabel(call.name), detail].filter(Boolean).join(" · ") });
+      groups.push({ ...group, label: [toolNameText(call.name), detail].filter(Boolean).join(" · ") });
       return;
     }
     const counts = [...byKind].map(([kind, count]) => `${count} ${kind}`).join(", ");

@@ -22,17 +22,8 @@ export interface ResultSummary {
 
 type Fields = Record<string, unknown>;
 
-const labels = new Map([
-  ["read", "Read"],
-  ["edit", "Edit"],
-  ["write", "Write"],
-  ["bash", "Run"],
-  ["powershell", "Run"],
-  ["grep", "Search"],
-  ["find", "Find"],
-  ["ls", "List"],
-  ["codemode", "Code"],
-  ["session_query", "History"],
+const previewTools = new Set([
+  "read", "edit", "write", "bash", "powershell", "grep", "find", "ls", "codemode", "session_query",
 ]);
 
 const scriptHeader = /^Script (completed|failed)\r?\nWall time [\d.]+ seconds\r?\nOutput:\r?\n$/;
@@ -86,12 +77,12 @@ function pathLabel(path: string, cwd: string): string {
   return oneLine(cwd && path.startsWith(prefix) ? path.slice(prefix.length) : path);
 }
 
-export function isKnownTool(name: string): boolean {
-  return labels.has(name);
+export function hasCompactPreview(name: string): boolean {
+  return previewTools.has(name);
 }
 
-export function toolLabel(name: string): string {
-  return labels.get(name) ?? oneLine(name);
+export function toolNameText(name: string): string {
+  return oneLine(name);
 }
 
 export function toolTarget(name: string, rawArgs: unknown, cwd: string): string {
@@ -159,15 +150,14 @@ function codeStats(calls: readonly Fields[]): string | undefined {
   if (!calls.length) return undefined;
   const kinds = new Map<string, number>();
   for (const call of calls) {
-    const label = labels.get(string(call.name));
-    const kind = label && label !== "History" ? label.toLowerCase() : "other";
-    kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
+    const kind = toolNameText(string(call.name));
+    if (kind) kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
   }
   const shown = [...kinds].slice(0, 3).map(([kind, count]) => `${count} ${kind}`);
   if (kinds.size > 3) shown.push("…");
   const failed = calls.filter((call) => call.status === "error").length;
   const running = calls.filter((call) => call.status === "running").length;
-  return `${plural(calls.length, "call")} (${shown.join(", ")})${failed ? ` · ${failed} failed` : ""}${running ? ` · ${running} running` : ""}`;
+  return `${plural(calls.length, "call")}${shown.length ? ` (${shown.join(", ")})` : ""}${failed ? ` · ${failed} failed` : ""}${running ? ` · ${running} running` : ""}`;
 }
 
 function errorText(name: string, text: string): string {
@@ -206,7 +196,7 @@ export function summarizeResult(
 
   const failed = calls.findLast((call) => call.status === "error" && typeof call.error === "string" && call.error);
   const codeError = failed
-    ? { text: `${toolLabel(string(failed.name))}: ${errorText(string(failed.name), normalize(string(failed.error)))}`, tone: "error" as const }
+    ? { text: `${toolNameText(string(failed.name))}: ${errorText(string(failed.name), normalize(string(failed.error)))}`, tone: "error" as const }
     : undefined;
   if (name === "codemode") {
     const rows: PreviewLine[] = [];

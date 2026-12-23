@@ -3,18 +3,18 @@
 A compact transcript view for [Pi](https://pi.dev/) (Pi 1.11.0 or newer). It changes display only: tool execution, model context, and saved results are untouched.
 
 ```text
-▸ Read · src/index.ts:1–40 · 40 lines
-▸ Search · router in src · 7 matches
-▸ Edit · src/index.ts · +12 −3
-▸ Run · npm test
+▸ read · src/index.ts:1–40 · 40 lines
+▸ grep · router in src · 7 matches
+▸ edit · src/index.ts · +12 −3
+▸ bash · npm test
   │ … +15 lines
   │ 12 passed
   └ 0 failed
-× Run · npm run build
+× bash · npm run build
   └ Cannot find module 'vite' · exit 1
 ```
 
-- Reads, searches, and listings show their target and result count. Edits show added/removed lines.
+- Cards and summaries use the original tool names. Reads, searches, and listings show their target and result count. Edits show added/removed lines.
 - Shell previews keep the end of the output. Codemode shows nested call counts by type and a short output preview. Preview rows never wrap.
 - In fullscreen, each consecutive batch of tool cards (including `todo`) becomes its own `▸ Tools` card once the turn finishes. User text and assistant commentary stay in order between batches. Neutral summaries show failure and cancellation counts; individual cards use their own status colors. Image cards stay in place.
 - Click `Tools` to restore indented cards one blank line below the disclosure header, with native custom renderers and compact previews for built-in tools. Click an individual card for its full output. **Ctrl+O** toggles full output for all tools; its state survives `/reload`. Resumed sessions reconstruct the folds from completed turns on the active branch.
@@ -22,13 +22,13 @@ A compact transcript view for [Pi](https://pi.dev/) (Pi 1.11.0 or newer). It cha
 ## Install globally
 
 ```sh
-pi install git:github.com/dudong2/pi-tiny@v0.3.3
+pi install git:github.com/dudong2/pi-tiny@v0.3.4
 ```
 
 Run `/reload` in an open Pi session, or start a new one. To uninstall:
 
 ```sh
-pi remove git:github.com/dudong2/pi-tiny@v0.3.3
+pi remove git:github.com/dudong2/pi-tiny@v0.3.4
 ```
 
 For a conversation-first transcript, set `"hideThinkingBlock": true` in `~/.pi/agent/settings.json`. Pi Tiny omits even the placeholder for hidden thinking; **Ctrl+T** still toggles thinking without changing model reasoning. The separate `"treeFilterMode": "no-tools"` setting opens `/tree` without tool results.

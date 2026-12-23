@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Box, Container, MouseRegion, Spacer, Text, TruncatedText, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
-import { isKnownTool, resultText, summarizeResult, toolLabel, toolOutcome, toolTarget, type ToolOutcome } from "./summary.ts";
+import { hasCompactPreview, resultText, summarizeResult, toolNameText, toolOutcome, toolTarget, type ToolOutcome } from "./summary.ts";
 import { collectTurnFolds, type TurnFold } from "./turn-folds.ts";
 
 // Only the wrapped component, not our frame, is an upstream renderer's lastComponent.
@@ -158,7 +158,7 @@ export default function (pi: ExtensionAPI) {
   function header(name: string, args: unknown, theme: Theme, context: RenderContext, stat?: string): CompactHeader {
     const marker = context.isError ? theme.fg("error", "×")
       : context.isPartial ? theme.fg("muted", "…") : theme.fg("dim", "▸");
-    const label = theme.fg("toolTitle", theme.bold(toolLabel(name)));
+    const label = theme.fg("toolTitle", theme.bold(toolNameText(name)));
     const target = toolTarget(name, args, context.cwd);
     return new CompactHeader(
       `${marker} ${label}${target ? theme.fg("muted", ` · ${target}`) : ""}`,
@@ -176,7 +176,7 @@ export default function (pi: ExtensionAPI) {
   pi.registerToolRenderer((name, next) => {
     const original = next();
     // A custom tool keeps its own renderer whenever its group is open or the turn is active.
-    const nativePreview = !isKnownTool(name) && Boolean(original?.renderCall || original?.renderResult);
+    const nativePreview = !hasCompactPreview(name) && Boolean(original?.renderCall || original?.renderResult);
     const nativeFrame = original?.renderShell === "self";
 
     return {
@@ -214,7 +214,7 @@ export default function (pi: ExtensionAPI) {
         else if (!context.expanded) call = header(name, args, theme, context);
         else {
           const argsText = args == null ? "" : JSON.stringify(args, null, 2);
-          call = new Text(`${theme.fg("toolTitle", toolLabel(name))}${argsText ? `\n${argsText}` : ""}`, nativeFrame ? context.outputPad : 0, 0);
+          call = new Text(`${theme.fg("toolTitle", toolNameText(name))}${argsText ? `\n${argsText}` : ""}`, nativeFrame ? context.outputPad : 0, 0);
         }
         slot.original = call;
         // Self-framing renderers already draw their own card. Don't wrap it twice.
