@@ -1,0 +1,20 @@
+{
+  "name": "pi-tiny",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Compact, tool-aware transcript previews for Pi.",
+  "type": "module",
+  "repository": "https://github.com/dudong2/pi-tiny.git",
+  "keywords": ["pi-package"],
+  "files": ["src", "README.md"],
+  "scripts": {
+    "test": "node --test test/*.test.ts"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  },
+  "pi": {
+    "extensions": ["./src/extension.ts"]
+  }
+}
