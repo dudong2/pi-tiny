@@ -29,26 +29,33 @@ test("incomplete and interrupted user turns aren't grouped", () => {
   assert.deepEqual(folds([...prefix, final, user("u2")], true).map((group) => group.id), ["u"]);
 });
 
-test("failed, missing, image, and custom results don't disappear in a group", () => {
+test("custom tools and failures fold; images and tools without results do not", () => {
   const entries = [user(), assistant("toolUse", ...[
     ["err", "bash"], ["image", "read"], ["partial", "read"], ["form", "question"],
     ["nested", "codemode"], ["a", "read"], ["b", "ls"],
   ].map(([id, name]) => call(id, name))), result("err", "bash", [text("exit 1")], true),
-  result("image", "read", [{ type: "image", text: "" }]), result("form", "question"),
+  result("image", "read", [{ type: "image", text: "" }]), result("form", "question", [text("no answer")], false, { error: "no answer" }),
   result("nested", "codemode", [text("output")], false, { calls: [{ status: "error" }] }),
   result("a", "read"), result("b", "ls"), final];
-  assert.deepEqual(folds(entries).map((group) => group.callIds), [["a", "b"]]);
+  assert.deepEqual(folds(entries), [{
+    id: "u", callIds: ["err", "form", "nested", "a", "b"], warning: "3 failed",
+    label: "5 calls · 1 run, 1 question, 1 code, 1 read, 1 list",
+  }]);
 });
 
-test("single tools fold only when they have preview rows to save", () => {
+test("even one completed tool gets a turn fold, including todo", () => {
   const one = (name: string, value: string, args = {}, details?: unknown) => folds([
     user(), assistant("toolUse", call("a", name, args)), result("a", name, [text(value)], false, details), final,
   ]);
-  assert.deepEqual(one("read", "source text"), []);
-  assert.deepEqual(one("bash", ""), []);
+  assert.deepEqual(one("read", "source text"), [{ id: "u", callIds: ["a"], label: "Read · 1 line" }]);
+  assert.deepEqual(one("bash", ""), [{ id: "u", callIds: ["a"], label: "Run" }]);
+  assert.deepEqual(one("todo", "task created"), [{ id: "u", callIds: ["a"], label: "todo" }]);
   assert.deepEqual(one("bash", "ok", { command: "git status" }), [{ id: "u", callIds: ["a"], label: "Run · git status" }]);
   assert.deepEqual(one("codemode", "ok", {}, { calls: [{ name: "read", status: "ok" }] }), [
     { id: "u", callIds: ["a"], label: "Code · 1 call (1 read)" },
+  ]);
+  assert.deepEqual(one("codemode", "ok", {}, { calls: [{ name: "read", status: "cancelled" }] }), [
+    { id: "u", callIds: ["a"], label: "Code · 1 call (1 read)", warning: "1 cancelled" },
   ]);
 });
 

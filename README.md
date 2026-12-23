@@ -16,19 +16,19 @@ A compact transcript view for [Pi](https://pi.dev/) (Pi 1.11.0 or newer). It cha
 
 - Reads, searches, and listings show their target and result count. Edits show added/removed lines.
 - Shell previews keep the end of the output. Codemode shows nested call counts by type and a short output preview. Preview rows never wrap.
-- Compact previews stay inside Pi's standard tool cards. In fullscreen, eligible tools in a completed turn fold into one `▸ Tools` card. User text, assistant commentary, failures, images, and custom tool renderers stay visible.
-- Click the `Tools` card to restore the original cards in place, then click an individual card to see its full output. **Ctrl+O** still toggles full output for all tools. Resumed sessions reconstruct the folds from the completed turns on the active branch.
+- In fullscreen, completed tool cards (including custom tools such as `todo`) fold into one `▸ Tools` card per completed turn. The summary flags failures and cancellations. User text and assistant replies stay visible. Pi draws image results separately, so image cards stay in place.
+- Click `Tools` to restore the original cards in place, with native custom renderers and the compact previews for built-in tools. Click an individual card for its full output. **Ctrl+O** toggles full output for all tools; its state survives `/reload`. Resumed sessions reconstruct the folds from completed turns on the active branch.
 
 ## Install globally
 
 ```sh
-pi install git:github.com/dudong2/pi-tiny@v0.2.0
+pi install git:github.com/dudong2/pi-tiny@v0.3.0
 ```
 
 Run `/reload` in an open Pi session, or start a new one. To uninstall:
 
 ```sh
-pi remove git:github.com/dudong2/pi-tiny@v0.2.0
+pi remove git:github.com/dudong2/pi-tiny@v0.3.0
 ```
 
 The `/tree` filter is a separate Pi setting. Set `"treeFilterMode": "no-tools"` in `~/.pi/agent/settings.json` if you want the tree to start without tool results.

@@ -64,7 +64,7 @@ export default function (pi: ExtensionAPI) {
     }
     for (const next of collectTurnFolds(ctx.sessionManager.buildContextEntries(), ctx.cwd, skipLast)) {
       const previous = groups.get(next.id);
-      if (previous?.label === next.label && previous.callIds.length === next.callIds.length &&
+      if (previous?.label === next.label && previous.warning === next.warning && previous.callIds.length === next.callIds.length &&
           previous.callIds.every((id, i) => id === next.callIds[i])) continue;
       for (const id of previous?.callIds ?? []) {
         groupsByCall.delete(id);
@@ -100,9 +100,11 @@ export default function (pi: ExtensionAPI) {
   }
 
   function foldButton(group: Fold, theme: Theme, context: RenderContext): MouseRegion {
-    const card = box(theme, context);
+    const card = box(theme, { ...context, isError: Boolean(group.warning) });
+    const warning = group.warning ? theme.fg("error", ` · ${group.warning}`) : "";
     card.addChild(new TruncatedText(
-      theme.fg("dim", group.open ? "▾ " : "▸ ") + theme.fg("toolTitle", theme.bold("Tools")) + theme.fg("muted", ` · ${group.label}`),
+      theme.fg("dim", group.open ? "▾ " : "▸ ") + theme.fg("toolTitle", theme.bold("Tools")) +
+      warning + theme.fg("muted", ` · ${group.label}`),
     ));
     return new MouseRegion(card, (event) => {
       if (event.type !== "click" || event.button !== "left") return undefined;
@@ -124,7 +126,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   const passes = new WeakMap<object, RenderPass>();
-  const pendingExpandedResults = new WeakSet<object>();
+  const pendingNativeResults = new WeakSet<object>();
   const upstream = (context: RenderContext): RenderContext => ({
     ...context,
     lastComponent: context.lastComponent instanceof Slot ? context.lastComponent.original : context.lastComponent,
@@ -132,9 +134,8 @@ export default function (pi: ExtensionAPI) {
 
   pi.registerToolRenderer((name, next) => {
     const original = next();
-    const eligible = isKnownTool(name);
-    // Leave custom forms and domain-specific renderers alone.
-    if (!eligible && (original?.renderCall || original?.renderResult)) return original;
+    // A custom tool keeps its own renderer whenever its group is open or the turn is active.
+    const nativePreview = !isKnownTool(name) && Boolean(original?.renderCall || original?.renderResult);
     const nativeFrame = original?.renderShell === "self";
 
     return {
@@ -142,7 +143,7 @@ export default function (pi: ExtensionAPI) {
       renderShell: "self",
       renderCall(args, theme, context) {
         // HTML export always calls renderCall in the partial phase; don't replace live redraw callbacks there.
-        if (eligible && !context.isPartial) redrawByCall.set(context.toolCallId, context.invalidate);
+        if (!context.isPartial) redrawByCall.set(context.toolCallId, context.invalidate);
         const candidate = !context.isPartial ? groupsByCall.get(context.toolCallId) : undefined;
         const group = candidate && canFold() && !ui?.getToolsExpanded() ? candidate : undefined;
         const slot = new Slot();
@@ -151,7 +152,7 @@ export default function (pi: ExtensionAPI) {
         if (group?.callIds[0] === context.toolCallId) slot.addChild(foldButton(group, theme, context));
         if (pass.hideDetails) return slot;
 
-        if (!context.expanded) {
+        if (!context.expanded && !nativePreview) {
           // A finished result draws the header with its stats on the same line.
           if (context.isPartial) {
             pass.card = box(theme, context);
@@ -161,11 +162,15 @@ export default function (pi: ExtensionAPI) {
           return slot;
         }
 
-        const argsText = args == null || original?.renderCall ? "" : JSON.stringify(args, null, 2);
-        const call = original?.renderCall?.(args, theme, upstream(context)) ??
-          new Text(`${theme.fg("toolTitle", toolLabel(name))}${argsText ? `\n${argsText}` : ""}`, 0, 0);
+        let call: Component;
+        if (original?.renderCall) call = original.renderCall(args, theme, upstream(context));
+        else if (!context.expanded) call = header(name, args, theme, context);
+        else {
+          const argsText = args == null ? "" : JSON.stringify(args, null, 2);
+          call = new Text(`${theme.fg("toolTitle", toolLabel(name))}${argsText ? `\n${argsText}` : ""}`, nativeFrame ? context.outputPad : 0, 0);
+        }
         slot.original = call;
-        // Edit draws its own native card when expanded. Don't wrap it twice.
+        // Self-framing renderers already draw their own card. Don't wrap it twice.
         if (nativeFrame) slot.addChild(call);
         else {
           pass.card = box(theme, context);
@@ -189,19 +194,21 @@ export default function (pi: ExtensionAPI) {
           } else slot.addChild(component);
         }
 
-        if (!options.expanded || pass?.hideDetails) {
+        const nativeResult = Boolean(original?.renderResult && (options.expanded || nativePreview));
+        if ((pass?.hideDetails || !nativeResult) && !options.isPartial && pendingNativeResults.delete(context.state)) {
           // A renderer opened mid-stream may have a timer; let it observe completion.
-          if (!options.isPartial && pendingExpandedResults.delete(context.state)) {
-            try {
-              original?.renderResult?.(result, { ...options, expanded: true }, theme, { ...upstream(context), expanded: true });
-            } catch {
-              // Failure in the upstream view must not spoil the compact view.
-            }
+          try {
+            original?.renderResult?.(result, { ...options, expanded: true }, theme, { ...upstream(context), expanded: true });
+          } catch {
+            // Failure in the upstream view must not spoil the compact view.
           }
-          if (pass?.hideDetails) return slot;
+        }
+        if (pass?.hideDetails) return slot;
+
+        if (!options.expanded && !nativeResult) {
           const summary = summarizeResult(name, context.args, result, { ...options, isError: context.isError });
           const content = new Container();
-          if (!options.isPartial) content.addChild(header(name, context.args, theme, context, summary.stat));
+          if (!options.isPartial && !nativePreview) content.addChild(header(name, context.args, theme, context, summary.stat));
           summary.lines.forEach((line, index) => {
             const branch = index === summary.lines.length - 1 ? "  └ " : "  │ ";
             content.addChild(new TruncatedText(theme.fg("dim", branch) + theme.fg(line.tone ?? "toolOutput", line.text)));
@@ -212,8 +219,8 @@ export default function (pi: ExtensionAPI) {
 
         let output: Component;
         if (original?.renderResult) {
-          if (options.isPartial) pendingExpandedResults.add(context.state);
-          else pendingExpandedResults.delete(context.state);
+          if (options.isPartial) pendingNativeResults.add(context.state);
+          else pendingNativeResults.delete(context.state);
           output = original.renderResult(result, options, theme, upstream(context));
         } else {
           const text = resultText(result.content);
