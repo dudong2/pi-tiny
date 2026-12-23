@@ -18,15 +18,15 @@ test("completion combines tool calls in display order, even if parallel results 
   const entries = [user(), assistant("toolUse", text("First update"), call("r", "read"), call("g", "grep")),
     result("g", "grep"), result("r", "read"), assistant("toolUse", thinking("Internal note"), text("   "), call("b", "bash")), result("b", "bash"), final];
   const copy = structuredClone(entries);
-  assert.deepEqual(folds(entries), [{ id: "u:r", callIds: ["r", "g", "b"], label: "3 calls · 1 read, 1 grep, 1 bash" }]);
+  assert.deepEqual(folds(entries), [{ id: "u:r", callIds: ["r", "g", "b"], label: "1 read, 1 grep, 1 bash" }]);
   assert.deepEqual(entries, copy, "projection must not modify saved messages");
 });
 
-test("a group counts each exact tool name instead of grouping aliases", () => {
+test("a group shows only per-tool counts, using exact tool names", () => {
   const names = ["bash", "powershell", "session_query", "mcp__local__Lookup"];
   const entries = [user(), assistant("toolUse", ...names.map((name, i) => call(String(i), name))),
     ...names.map((name, i) => result(String(i), name)), final];
-  assert.equal(folds(entries)[0]?.label, "4 calls · 1 bash, 1 powershell, 1 session_query, 1 mcp__local__Lookup");
+  assert.equal(folds(entries)[0]?.label, "1 bash, 1 powershell, 1 session_query, 1 mcp__local__Lookup");
 });
 
 test("visible assistant commentary splits tool batches inside the same completed turn", () => {
@@ -65,7 +65,7 @@ test("custom tools and failures fold; images and tools without results do not", 
   result("a", "read"), result("b", "ls"), final];
   assert.deepEqual(folds(entries), [
     { id: "u:err", callIds: ["err"], warning: "1 failed", label: "bash" },
-    { id: "u:form", callIds: ["form", "nested", "a", "b"], warning: "2 failed", label: "4 calls · 1 question, 1 codemode, 1 read, 1 ls" },
+    { id: "u:form", callIds: ["form", "nested", "a", "b"], warning: "2 failed", label: "1 question, 1 codemode, 1 read, 1 ls" },
   ]);
 });
 

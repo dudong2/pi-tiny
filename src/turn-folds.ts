@@ -51,7 +51,7 @@ export function collectTurnFolds(entries: readonly SessionEntry[], cwd: string, 
       return;
     }
     const counts = [...byKind].map(([kind, count]) => `${count} ${kind}`).join(", ");
-    groups.push({ ...group, label: `${members.length} calls · ${counts}` });
+    groups.push({ ...group, label: counts });
   }
 
   function finish() {
