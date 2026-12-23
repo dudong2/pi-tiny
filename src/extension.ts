@@ -1,9 +1,12 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Box, Container, Text, TruncatedText, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Box, Container, MouseRegion, Text, TruncatedText, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { isKnownTool, resultText, summarizeResult, toolLabel, toolTarget } from "./summary.ts";
+import { collectTurnFolds, type TurnFold } from "./turn-folds.ts";
 
-// Never hand a compact component to an upstream renderer as its lastComponent.
-class CompactSlot extends Container {}
+// Only the wrapped component, not our frame, is an upstream renderer's lastComponent.
+class Slot extends Container {
+  original?: Component;
+}
 
 class CompactHeader {
   readonly title: string;
@@ -24,12 +27,90 @@ class CompactHeader {
   }
 }
 
+interface RenderPass {
+  isPartial: boolean;
+  expanded: boolean;
+  hideDetails: boolean;
+  card?: Box;
+}
+
+type Fold = TurnFold & { open: boolean };
+
 export default function (pi: ExtensionAPI) {
   type Resolver = Parameters<ExtensionAPI["registerToolRenderer"]>[0];
   type Renderers = NonNullable<ReturnType<Resolver>>;
   type CallRenderer = NonNullable<Renderers["renderCall"]>;
   type Theme = Parameters<CallRenderer>[1];
   type RenderContext = Parameters<CallRenderer>[2];
+
+  const groups = new Map<string, Fold>();
+  const groupsByCall = new Map<string, Fold>();
+  const redrawByCall = new Map<string, () => void>();
+  let ui: ExtensionContext["ui"] | undefined;
+  // Pi's saved setting covers the default. The CLI can override it for one invocation.
+  const tuiModeFlag = process.argv.lastIndexOf("--tui-mode");
+  const tuiModeOverride = tuiModeFlag < 0 ? undefined : process.argv[tuiModeFlag + 1];
+  const canFold = () => !!ui && (tuiModeOverride ?? pi.getSettings().tuiMode) !== "regular";
+
+  function refreshGroups(ctx: ExtensionContext, reset: boolean, skipLast = false) {
+    if (ctx.mode !== "tui") return;
+    ui = ctx.ui;
+    if (!canFold()) return;
+    const touched = new Set<string>();
+    if (reset) {
+      for (const id of groupsByCall.keys()) touched.add(id);
+      groups.clear();
+      groupsByCall.clear();
+    }
+    for (const next of collectTurnFolds(ctx.sessionManager.buildContextEntries(), ctx.cwd, skipLast)) {
+      const previous = groups.get(next.id);
+      if (previous?.label === next.label && previous.callIds.length === next.callIds.length &&
+          previous.callIds.every((id, i) => id === next.callIds[i])) continue;
+      for (const id of previous?.callIds ?? []) {
+        groupsByCall.delete(id);
+        touched.add(id);
+      }
+      const group = { ...next, open: previous?.open ?? false };
+      groups.set(group.id, group);
+      for (const id of group.callIds) {
+        groupsByCall.set(id, group);
+        touched.add(id);
+      }
+    }
+    for (const id of touched) redrawByCall.get(id)?.();
+  }
+
+  pi.on("session_start", (_event, ctx) => refreshGroups(ctx, true));
+  pi.on("session_tree", (_event, ctx) => {
+    // Pi rebuilds the transcript after changing branches; don't retain the old rows.
+    redrawByCall.clear();
+    refreshGroups(ctx, true);
+  });
+  pi.on("agent_settled", (event, ctx) => refreshGroups(ctx, false, event.aborted));
+  pi.on("session_shutdown", () => {
+    ui = undefined;
+    groups.clear();
+    groupsByCall.clear();
+    redrawByCall.clear();
+  });
+
+  function box(theme: Theme, context: RenderContext): Box {
+    const bg = context.isPartial ? "toolPendingBg" : context.isError ? "toolErrorBg" : "toolSuccessBg";
+    return new Box(context.outputPad, 1, (line) => theme.bg(bg, line));
+  }
+
+  function foldButton(group: Fold, theme: Theme, context: RenderContext): MouseRegion {
+    const card = box(theme, context);
+    card.addChild(new TruncatedText(
+      theme.fg("dim", group.open ? "▾ " : "▸ ") + theme.fg("toolTitle", theme.bold("Tools")) + theme.fg("muted", ` · ${group.label}`),
+    ));
+    return new MouseRegion(card, (event) => {
+      if (event.type !== "click" || event.button !== "left") return undefined;
+      group.open = !group.open;
+      for (const id of group.callIds) redrawByCall.get(id)?.();
+      return { handled: true };
+    });
+  }
 
   function header(name: string, args: unknown, theme: Theme, context: RenderContext, stat?: string): CompactHeader {
     const marker = context.isError ? theme.fg("error", "×")
@@ -42,77 +123,107 @@ export default function (pi: ExtensionAPI) {
     );
   }
 
+  const passes = new WeakMap<object, RenderPass>();
   const pendingExpandedResults = new WeakSet<object>();
+  const upstream = (context: RenderContext): RenderContext => ({
+    ...context,
+    lastComponent: context.lastComponent instanceof Slot ? context.lastComponent.original : context.lastComponent,
+  });
+
   pi.registerToolRenderer((name, next) => {
     const original = next();
-    // Leave domain-specific renderers (questions, interactive forms, etc.) alone.
-    if (!isKnownTool(name) && (original?.renderCall || original?.renderResult)) return original;
-
-    const shell = original?.renderShell ?? "default";
-    const fallbackPadding = (context: RenderContext) => shell === "self" ? context.outputPad : 0;
-    function frameCompact(slot: CompactSlot, theme: Theme, context: RenderContext): CompactSlot {
-      // Pi frames the default shell. Self-framing renderers (notably edit) draw
-      // their own expanded card, so only supply that frame for our compact view.
-      if (shell !== "self") return slot;
-      const background = context.isPartial ? "toolPendingBg" : context.isError ? "toolErrorBg" : "toolSuccessBg";
-      const frame = new Box(context.outputPad, 1, (line) => theme.bg(background, line));
-      const outer = new CompactSlot();
-      frame.addChild(slot);
-      outer.addChild(frame);
-      return outer;
-    }
+    const eligible = isKnownTool(name);
+    // Leave custom forms and domain-specific renderers alone.
+    if (!eligible && (original?.renderCall || original?.renderResult)) return original;
+    const nativeFrame = original?.renderShell === "self";
 
     return {
-      renderShell: shell,
+      // A self shell can render *zero* rows, including the leading spacer, for a folded-away call.
+      renderShell: "self",
       renderCall(args, theme, context) {
+        // HTML export always calls renderCall in the partial phase; don't replace live redraw callbacks there.
+        if (eligible && !context.isPartial) redrawByCall.set(context.toolCallId, context.invalidate);
+        const candidate = !context.isPartial ? groupsByCall.get(context.toolCallId) : undefined;
+        const group = candidate && canFold() && !ui?.getToolsExpanded() ? candidate : undefined;
+        const slot = new Slot();
+        const pass: RenderPass = { isPartial: context.isPartial, expanded: context.expanded, hideDetails: group?.open === false };
+        passes.set(context.state, pass);
+        if (group?.callIds[0] === context.toolCallId) slot.addChild(foldButton(group, theme, context));
+        if (pass.hideDetails) return slot;
+
         if (!context.expanded) {
-          const slot = new CompactSlot();
           // A finished result draws the header with its stats on the same line.
-          if (context.isPartial) slot.addChild(header(name, args, theme, context));
-          return frameCompact(slot, theme, context);
+          if (context.isPartial) {
+            pass.card = box(theme, context);
+            pass.card.addChild(header(name, args, theme, context));
+            slot.addChild(pass.card);
+          }
+          return slot;
         }
 
-        if (original?.renderCall) {
-          return original.renderCall(args, theme, {
-            ...context,
-            lastComponent: context.lastComponent instanceof CompactSlot ? undefined : context.lastComponent,
-          });
+        const argsText = args == null || original?.renderCall ? "" : JSON.stringify(args, null, 2);
+        const call = original?.renderCall?.(args, theme, upstream(context)) ??
+          new Text(`${theme.fg("toolTitle", toolLabel(name))}${argsText ? `\n${argsText}` : ""}`, 0, 0);
+        slot.original = call;
+        // Edit draws its own native card when expanded. Don't wrap it twice.
+        if (nativeFrame) slot.addChild(call);
+        else {
+          pass.card = box(theme, context);
+          pass.card.addChild(call);
+          slot.addChild(pass.card);
         }
-        const argsText = args == null ? "" : JSON.stringify(args, null, 2);
-        return new Text(`${theme.fg("toolTitle", toolLabel(name))}${argsText ? `\n${argsText}` : ""}`, fallbackPadding(context), 0);
+        return slot;
       },
       renderResult(result, options, theme, context) {
-        const originalContext = {
-          ...context,
-          lastComponent: context.lastComponent instanceof CompactSlot ? undefined : context.lastComponent,
-        };
-        if (!options.expanded) {
-          // A renderer opened mid-stream may have a timer. Let it observe completion
-          // even if the user has folded the tool again in the meantime.
-          if (!options.isPartial && pendingExpandedResults.delete(context.state)) {
-            try {
-              original?.renderResult?.(result, { ...options, expanded: true }, theme, { ...originalContext, expanded: true });
-            } catch {
-              // Failure to render the optional upstream view must not spoil the compact view.
-            }
-          }
-          const summary = summarizeResult(name, context.args, result, { ...options, isError: context.isError });
-          const slot = new CompactSlot();
-          if (!options.isPartial) slot.addChild(header(name, context.args, theme, context, summary.stat));
-          summary.lines.forEach((line, index) => {
-            const branch = index === summary.lines.length - 1 ? "  └ " : "  │ ";
-            slot.addChild(new TruncatedText(theme.fg("dim", branch) + theme.fg(line.tone ?? "toolOutput", line.text)));
-          });
-          return frameCompact(slot, theme, context);
+        const prior = passes.get(context.state);
+        // In Pi's TUI both slots are built before display. HTML export renders them
+        // separately, with different phases, and must keep standalone output.
+        const pass = prior?.expanded === options.expanded && prior.isPartial === options.isPartial ? prior : undefined;
+        const slot = new Slot();
+        function addToFrame(component: Component) {
+          if (pass?.card) pass.card.addChild(component);
+          else if (pass) {
+            const card = box(theme, context);
+            card.addChild(component);
+            slot.addChild(card);
+          } else slot.addChild(component);
         }
 
+        if (!options.expanded || pass?.hideDetails) {
+          // A renderer opened mid-stream may have a timer; let it observe completion.
+          if (!options.isPartial && pendingExpandedResults.delete(context.state)) {
+            try {
+              original?.renderResult?.(result, { ...options, expanded: true }, theme, { ...upstream(context), expanded: true });
+            } catch {
+              // Failure in the upstream view must not spoil the compact view.
+            }
+          }
+          if (pass?.hideDetails) return slot;
+          const summary = summarizeResult(name, context.args, result, { ...options, isError: context.isError });
+          const content = new Container();
+          if (!options.isPartial) content.addChild(header(name, context.args, theme, context, summary.stat));
+          summary.lines.forEach((line, index) => {
+            const branch = index === summary.lines.length - 1 ? "  └ " : "  │ ";
+            content.addChild(new TruncatedText(theme.fg("dim", branch) + theme.fg(line.tone ?? "toolOutput", line.text)));
+          });
+          addToFrame(content);
+          return slot;
+        }
+
+        let output: Component;
         if (original?.renderResult) {
           if (options.isPartial) pendingExpandedResults.add(context.state);
           else pendingExpandedResults.delete(context.state);
-          return original.renderResult(result, options, theme, originalContext);
+          output = original.renderResult(result, options, theme, upstream(context));
+        } else {
+          const text = resultText(result.content);
+          if (!text) return slot;
+          output = new Text(theme.fg(context.isError ? "error" : "toolOutput", text), 0, 0);
         }
-        const text = resultText(result.content);
-        return text ? new Text(theme.fg(context.isError ? "error" : "toolOutput", text), fallbackPadding(context), 0) : new CompactSlot();
+        slot.original = output;
+        if (nativeFrame) slot.addChild(output);
+        else addToFrame(output);
+        return slot;
       },
     };
   });

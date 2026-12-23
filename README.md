@@ -16,18 +16,19 @@ A compact transcript view for [Pi](https://pi.dev/) (Pi 1.11.0 or newer). It cha
 
 - Reads, searches, and listings show their target and result count. Edits show added/removed lines.
 - Shell previews keep the end of the output. Codemode shows nested call counts by type and a short output preview. Preview rows never wrap.
-- Compact previews stay inside Pi's standard tool cards. Click a finished tool in fullscreen mode to toggle its details, or press **Ctrl+O** to toggle all tools. The expanded view uses Pi's original tool renderers when available. Custom tools with their own renderers are left alone.
+- Compact previews stay inside Pi's standard tool cards. In fullscreen, eligible tools in a completed turn fold into one `▸ Tools` card. User text, assistant commentary, failures, images, and custom tool renderers stay visible.
+- Click the `Tools` card to restore the original cards in place, then click an individual card to see its full output. **Ctrl+O** still toggles full output for all tools. Resumed sessions reconstruct the folds from the completed turns on the active branch.
 
 ## Install globally
 
 ```sh
-pi install git:github.com/dudong2/pi-tiny@v0.1.1
+pi install git:github.com/dudong2/pi-tiny@v0.2.0
 ```
 
 Run `/reload` in an open Pi session, or start a new one. To uninstall:
 
 ```sh
-pi remove git:github.com/dudong2/pi-tiny@v0.1.1
+pi remove git:github.com/dudong2/pi-tiny@v0.2.0
 ```
 
 The `/tree` filter is a separate Pi setting. Set `"treeFilterMode": "no-tools"` in `~/.pi/agent/settings.json` if you want the tree to start without tool results.
