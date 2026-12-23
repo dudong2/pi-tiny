@@ -156,12 +156,12 @@ export default function (pi: ExtensionAPI) {
   }
 
   function header(name: string, args: unknown, theme: Theme, context: RenderContext, stat?: string): CompactHeader {
-    const marker = context.isError ? theme.fg("error", "×")
-      : context.isPartial ? theme.fg("muted", "…") : theme.fg("dim", "▸");
+    const marker = context.isError ? theme.fg("error", "× ")
+      : context.isPartial ? "" : theme.fg("dim", "▸ ");
     const label = theme.fg("toolTitle", theme.bold(toolNameText(name)));
     const target = toolTarget(name, args, context.cwd);
     return new CompactHeader(
-      `${marker} ${label}${target ? theme.fg("muted", ` · ${target}`) : ""}`,
+      `${marker}${label}${target ? theme.fg("muted", ` · ${target}`) : ""}`,
       stat ? theme.fg("dim", ` · ${stat}`) : "",
     );
   }
@@ -199,7 +199,9 @@ export default function (pi: ExtensionAPI) {
         }
         if (pass.hideDetails) return slot;
 
-        if (!context.expanded && !nativePreview) {
+        // Let Pi show the live call (for example, the native `$ <command>` header).
+        const nativePending = context.isPartial && original?.renderCall;
+        if (!context.expanded && !nativePreview && !nativePending) {
           // A finished result draws the header with its stats on the same line.
           if (context.isPartial) {
             pass.card = box(theme, context);
@@ -234,7 +236,8 @@ export default function (pi: ExtensionAPI) {
         // separately, with different phases, and must keep standalone output.
         const pass = prior?.expanded === options.expanded && prior.isPartial === options.isPartial ? prior : undefined;
         const slot = new Slot();
-        const nativeResult = Boolean(original?.renderResult && (options.expanded || nativePreview));
+        // Use Pi’s streaming output and elapsed time until our finished preview takes over.
+        const nativeResult = Boolean(original?.renderResult && (options.isPartial || options.expanded || nativePreview));
         if ((pass?.hideDetails || !nativeResult) && !options.isPartial && pendingNativeResults.delete(context.state)) {
           // A renderer opened mid-stream may have a timer; let it observe completion.
           try {
